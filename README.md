@@ -2,7 +2,7 @@
 
 Open `index.html` for the complete app. It includes all styling and scripts, has no runtime CDN dependencies, and can be shared as a single file. The original V2 HTML was not changed.
 
-The app connects to **Order Copy Karandighi Milan Sangha** on Supabase. The hosted database has both order tables, ownership policies, and the functions for saving, trash, restore, and purge. Orders save on this device until you sign in through **Cloud account**. The first app user needs an invitation. [Supabase setup and verification](supabase/SETUP.md)
+The [live app](https://order-copy-karandighi-milan-sangha.vercel.app/) automatically syncs saved orders to **Order Copy Karandighi Milan Sangha** on Supabase. Reopen it in the same browser to upload existing orders. **Preview order** saves a new order. **Cloud synced** confirms the upload. A private guest account belongs to one browser profile. Clearing site data can remove access, so export a backup before changing browsers or devices. [Supabase setup and verification](supabase/SETUP.md)
 
 For a local browser preview:
 
@@ -32,7 +32,7 @@ Visit http://127.0.0.1:4173. This preview is restricted to this computer; it is 
 
 Data remains in browser storage under the original `karandighi.saved_orders` key. Legacy saved/trash records are recognized when available in the same browser storage context. File paths and different hosted origins can have separate storage; the preview cannot automatically read records from the original file's context. Existing records in a different browser/origin need a JSON backup with `savedOrders` and `trashedOrders` arrays. Import merges valid orders and keeps the current draft.
 
-Export a backup from Saved orders before clearing browser storage or moving devices. The backup contains account numbers and should be kept private. When Supabase is configured and the user signs in, cloud orders sync across devices using that same app account. Device-only orders can be uploaded explicitly through the cloud dialog. Drafts remain local.
+The backup contains account numbers and should be kept private. Drafts stay local. Automatic guest uploads run only on the configured production origin. Local previews and downloaded files support device storage. Invited email accounts can sign in on several devices and copy orders into that account from the cloud dialog.
 
 Sample names and account numbers used for the preview are fictional.
 

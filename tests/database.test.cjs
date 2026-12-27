@@ -32,6 +32,101 @@ test('failed cloud writes remain queued and retry in order',async()=>{
   assert.deepEqual(calls,['save','trash']);assert.equal(controller.pending.length,0);
   assert.deepEqual(JSON.parse(saved.get('user-one-pending')),[]);
 });
+function deviceFixture() {
+  const values = new Map();
+  const storage = {
+    getItem:key => values.get(key) ?? null,
+    setItem:(key, value) => values.set(key, value)
+  };
+  const calls = [];
+  const guest = {
+    auth:{
+      getSession:async () => ({data:{session:guest.session}}),
+      signInAnonymously:async () => {
+        calls.push('sign in');
+        guest.session = {user:{id:'private-device', is_anonymous:true}};
+        return {data:{session:guest.session}};
+      }
+    },
+    rpc:async (name, params) => {
+      calls.push([name, params.p_order?.id || params.p_id]);
+      return {data:params.p_order?.id};
+    },
+    from() { return this; },
+    select() { return this; },
+    eq(column, owner) { assert.equal(owner, 'private-device'); return this; },
+    is() { return this; },
+    order() { return this; },
+    range:async () => ({data:[]})
+  };
+  function open(records) {
+    const controller = new Cloud.Controller({
+      storage, core:C,
+      createClient(url, key, options) {
+        if (!options.auth.storageKey) return {auth:{onAuthStateChange:() => ({data:{}})}};
+        assert.equal(options.auth.detectSessionInUrl, false);
+        return guest;
+      }
+    });
+    controller.configure({url:'https://project.supabase.co', publishableKey:'sb_publishable_test'}, () => records);
+    return controller;
+  }
+  return {open, guest, calls};
+}
+
+const sample = {id:'order-local', isoDate:'2026-12-27', rows:[{...C.DEFAULTS, shgName:'Sample', acNo:'00001'}]};
+test('an empty browser waits for a save before creating a guest, then syncs without email', async () => {
+  const {open, calls} = deviceFixture();
+  const controller = open({savedOrders:[], trashedOrders:[]});
+  await controller.useSession(null, 'INITIAL_SESSION');
+  assert.deepEqual(calls, []);
+  controller.enqueue({type:'save', record:sample});
+  controller.enqueue({type:'trash', id:sample.id});
+  await controller.flush();
+  assert.deepEqual(calls, ['sign in', ['cif_save_order', sample.id], ['cif_set_order_trash', sample.id]]);
+});
+
+test('guest migration survives offline startup, skips invalid records and runs only once', async () => {
+  const {open, guest, calls} = deviceFixture();
+  const invalid = {...sample, id:'broken', rows:[{...sample.rows[0], ifscCode:''}]};
+  const records = {savedOrders:[invalid, sample], trashedOrders:[{...sample, id:'trash', deletedAt:Date.now()}]};
+  const controller = open(records);
+  const getSession = guest.auth.getSession;
+  guest.auth.getSession = async () => ({error:new Error('offline')});
+  await assert.rejects(controller.useSession(null, 'INITIAL_SESSION'), /offline/);
+  assert.equal(controller.pending.length, 3);
+  guest.auth.getSession = getSession;
+  await open({savedOrders:[], trashedOrders:[]}).refresh();
+  await open(records).refresh();
+  assert.deepEqual(calls, ['sign in', ['cif_save_order', 'trash'], ['cif_set_order_trash', 'trash'], ['cif_save_order', sample.id]]);
+});
+
+test('an older server read cannot overwrite a save that finished in the meantime', async () => {
+  const {open, guest} = deviceFixture();
+  const controller = open({savedOrders:[sample], trashedOrders:[]});
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  guest.range = () => { started.resolve(); return response.promise; };
+  controller.onData = () => assert.fail('Applied stale server response');
+  const refreshing = controller.refresh();
+  await started.promise;
+  controller.enqueue({type:'save', record:{...sample, id:'newer'}});
+  await controller.flush();
+  response.resolve({data:[]});
+  await refreshing;
+});
+
+test('a different guest cannot receive uploads queued for the original browser account', async () => {
+  const {open, guest, calls} = deviceFixture();
+  const controller = open({savedOrders:[sample], trashedOrders:[]});
+  await controller.refresh();
+  guest.session = {user:{id:'other-guest', is_anonymous:true}};
+  controller.enqueue({type:'save', record:{...sample, id:'private'}});
+  await assert.rejects(controller.flush(), /could not be verified/);
+  assert.equal(controller.pending.length, 1);
+  assert.equal(calls.length, 2);
+});
+
 test('Postgres schema supports atomic saves, RLS, deduplication, and trash',async t=>{
   const db=new PGlite();
   t.after(()=>db.close());

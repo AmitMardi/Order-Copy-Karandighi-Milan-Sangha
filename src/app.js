@@ -78,7 +78,12 @@ if(typeof document!=='undefined')(() => {
     state.rows=draft.rows.slice(0,3).map(value=>({...C.DEFAULTS,...Object.fromEntries(C.FIELDS.map(key=>[key,String(value?.[key]??C.DEFAULTS[key]).slice(0,C.LIMITS[key])])),id:C.uid()}));
   }
   function load(){let raw;try{raw=localStorage.getItem(activeStorageKey());if(raw){const source=JSON.parse(raw),parsed=C.normalizePayload(source);state.savedOrders=parsed.savedOrders;state.trashedOrders=parsed.trashedOrders;state.recoveryOriginal=parsed.skipped?raw:typeof source.recoveryOriginal==='string'?source.recoveryOriginal:null;restoreDraft(parsed.draft);if(parsed.skipped)toast(`${parsed.skipped} unreadable orders were kept in backup recovery data.`);}}catch(error){state.recoveryOriginal=raw||null;warnStorage('Saved data could not be read. It is preserved in backup recovery data. Export a backup from Saved orders.');}}
-  function purgeTrash(){const expired=state.trashedOrders.filter(item=>Date.now()-item.deletedAt>=30*86400000);state.trashedOrders=state.trashedOrders.filter(item=>Date.now()-item.deletedAt<30*86400000);if(expired.length){expired.forEach(item=>cloud?.enqueue({type:'purge',id:item.id}));persist();}}
+  const canSync = order => SupabaseOrders.canSync(order, C);
+  function queueChange(type, order) {
+    if (!cloud?.queueKey || !canSync(order)) return;
+    cloud.enqueue(type === 'save' ? {type, record:order} : {type, id:order.id});
+  }
+  function purgeTrash(){const expired=state.trashedOrders.filter(item=>Date.now()-item.deletedAt>=30*86400000);state.trashedOrders=state.trashedOrders.filter(item=>Date.now()-item.deletedAt<30*86400000);if(expired.length){expired.forEach(item=>queueChange('purge',item));persist();}}
   function badges(){$('savedCount').textContent=state.savedOrders.length;$('trashCount').textContent=state.trashedOrders.length;}
   function makeField(row,key,label,{full=false,placeholder='',hint=''}={}){
     const id=`${row.id}-${key}`,error=state.errors[row.id]?.[key];
@@ -114,9 +119,9 @@ if(typeof document!=='undefined')(() => {
   function renderHistory(){
     purgeTrash();badges();const query=$('historySearch').value.trim().toLowerCase();
     const orders=state.savedOrders.slice().sort((a,b)=>b.savedAt-a.savedAt).filter(order=>[C.displayDate(order.isoDate),order.isoDate,...order.rows.map(row=>row.shgName)].join(' ').toLowerCase().includes(query));
-    $('historyList').innerHTML=orders.length?orders.map(order=>`<article class="panel history-card"><div class="history-card-top"><div><h2>Order · ${esc(C.displayDate(order.isoDate))}</h2><p>${order.rows.length} ${order.rows.length===1?'SHG':'SHGs'} · Memo ${esc(C.memo(order.isoDate))}</p></div><span class="history-amount">₹${C.formatMoney(C.total(order.rows))}</span></div><div class="history-shgs">${order.rows.map(row=>esc(row.shgName)).join(' · ')}</div><div class="history-actions"><button class="button primary" type="button" data-view="${esc(order.id)}">${icon('document')}View order</button><button class="button secondary" type="button" data-edit="${esc(order.id)}">${icon('edit')}Edit a copy</button><button class="button text-button delete" type="button" data-delete="${esc(order.id)}" aria-label="Move order dated ${esc(C.displayDate(order.isoDate))} to trash">${icon('trash')}</button></div></article>`).join(''):`<div class="empty-state">${icon('document')}<h2>${query?'No matching orders':'Your orders will live here.'}</h2><p>${query?'Try another SHG name or order date.':'Preview an order to save it on this device.'}</p>${query?'':'<button class="button primary" id="emptyCreateBtn" type="button">Create your first order</button>'}</div>`;
+    $('historyList').innerHTML=orders.length?orders.map(order=>`<article class="panel history-card"><div class="history-card-top"><div><h2>Order · ${esc(C.displayDate(order.isoDate))}</h2>${cloud?.queueKey && !canSync(order) ? '<p class="field-error">Device only · edit a copy to correct this order.</p>' : ''}<p>${order.rows.length} ${order.rows.length===1?'SHG':'SHGs'} · Memo ${esc(C.memo(order.isoDate))}</p></div><span class="history-amount">₹${C.formatMoney(C.total(order.rows))}</span></div><div class="history-shgs">${order.rows.map(row=>esc(row.shgName)).join(' · ')}</div><div class="history-actions"><button class="button primary" type="button" data-view="${esc(order.id)}">${icon('document')}View order</button><button class="button secondary" type="button" data-edit="${esc(order.id)}">${icon('edit')}Edit a copy</button><button class="button text-button delete" type="button" data-delete="${esc(order.id)}" aria-label="Move order dated ${esc(C.displayDate(order.isoDate))} to trash">${icon('trash')}</button></div></article>`).join(''):`<div class="empty-state">${icon('document')}<h2>${query?'No matching orders':'Your orders will live here.'}</h2><p>${query?'Try another SHG name or order date.':'Preview an order to save it.'}</p>${query?'':'<button class="button primary" id="emptyCreateBtn" type="button">Create your first order</button>'}</div>`;
   }
-  function saveSnapshot(order){const result=C.upsert(state.savedOrders,order);state.savedOrders=result.records;const saved=persist();cloud?.enqueue({type:'save',record:result.record});badges();return saved;}
+  function saveSnapshot(order){const result=C.upsert(state.savedOrders,order);state.savedOrders=result.records;persist();queueChange('save',result.record);badges();}
   function readableOrder(order){return `<div class="preview-summary"><span class="eyebrow">READY TO PRINT OR SHARE</span><h2>Your order, at a glance.</h2><p>${esc(C.displayDate(order.isoDate))} · ${order.rows.length} SHGs · ${state.pages.length} A4 ${state.pages.length===1?'page':'pages'}</p></div>${order.rows.map((row,i)=>`<article class="panel readable-card"><span class="eyebrow">SHG ${String(i+1).padStart(2,'0')}</span><h2>${esc(row.shgName)}</h2><dl><div class="account-info"><dt>Account number</dt><dd class="account-value">${esc(row.acNo)}</dd></div><div><dt>Bank</dt><dd>${esc(row.bankName)}</dd></div><div><dt>IFSC code</dt><dd>${esc(row.ifscCode)}</dd></div><div><dt>CIF amount</dt><dd>₹${C.formatMoney(C.amountNumber(row.amount))}</dd></div></dl></article>`).join('')}<div class="readable-total"><span>Total CIF amount</span><strong>₹${C.formatMoney(C.total(order.rows))}</strong></div><p class="field-hint">The A4 pages include the original order wording and signature block.</p>`;}
   function renderPages(){
     $('documentPages').innerHTML=state.pages.map((p,i)=>`<div class="paper-stage"><div class="document-page" style="width:${p.width*4/3}px;height:${p.height*4/3}px" aria-label="Page ${i+1} of ${state.pages.length}">${DocumentEngine.toSvg(p)}</div></div>`).join('');
@@ -128,7 +133,8 @@ if(typeof document!=='undefined')(() => {
   function openOrder(order,{source='editor',save=false}={}){
     state.preview=structuredClone(order);state.returnTo=source;state.previewKind='order';state.zoom='fit';state.pages=DocumentEngine.orderPages(state.preview);
     $('previewTitle').textContent='Order preview';$('previewMeta').textContent=C.displayDate(order.isoDate)+' · '+state.pages.length+' A4 '+(state.pages.length===1?'page':'pages');$('previewBackLabel').textContent=source==='history'?'Saved orders':'Edit order';$('previewSegments').hidden=false;
-    const saved=save?saveSnapshot(order):state.storageOK;$('previewSaveStatus').textContent=saved?'Saved on this device ✓':'Not saved · export a backup';
+    if (save) saveSnapshot(order);
+    showPreviewStatus();
     $('readablePreview').innerHTML=readableOrder(state.preview);renderPages();setView('preview');applyMode();document.title='Order Copy Karandighi Milan Sangha '+C.displayDate(order.isoDate);$('previewBackBtn').focus({preventScroll:true});
   }
   function openHistorySheet(){
@@ -172,20 +178,20 @@ if(typeof document!=='undefined')(() => {
     const id=btn.dataset.view||btn.dataset.edit||btn.dataset.delete,order=state.savedOrders.find(item=>item.id===id);if(!order)return;
     if(btn.dataset.view)openOrder(order,{source:'history'});
     else if(btn.dataset.edit){if(state.rows.some(C.started)&&C.fingerprint({isoDate:state.isoDate,rows:state.rows.filter(C.started)})!==C.fingerprint(order)&&!await confirmAction('Edit a saved copy?','This replaces your current draft. The saved order is kept.','Edit copy'))return;state.isoDate=order.isoDate;state.autoDate=false;state.rows=order.rows.map(row=>({...row,id:C.uid()}));state.errors={};renderRows();persist();setView('editor');toast('Loaded as a draft. Preview to save your changes.');}
-    else if(btn.dataset.delete){if(!await confirmAction('Move order to trash?',`${C.displayDate(order.isoDate)} · ${order.rows.map(row=>row.shgName).join(', ')}. You can restore it for 30 days.`,'Move to trash',true))return;state.savedOrders=state.savedOrders.filter(item=>item.id!==id);state.trashedOrders.unshift({...order,deletedAt:Date.now()});persist();cloud?.enqueue({type:'trash',id});renderHistory();toast('Order moved to trash.');}
+    else if(btn.dataset.delete){if(!await confirmAction('Move order to trash?',`${C.displayDate(order.isoDate)} · ${order.rows.map(row=>row.shgName).join(', ')}. You can restore it for 30 days.`,'Move to trash',true))return;state.savedOrders=state.savedOrders.filter(item=>item.id!==id);state.trashedOrders.unshift({...order,deletedAt:Date.now()});persist();queueChange('trash',order);renderHistory();toast('Order moved to trash.');}
   });
   $('backupBtn').addEventListener('click',exportBackup);
   $('importBackup').addEventListener('change',async event=>{const file=event.target.files?.[0];if(!file)return;try{if(file.size>10*1024*1024)throw new Error('Choose a backup smaller than 10 MB.');const data=C.normalizePayload(JSON.parse(await file.text()));if(data.skipped)throw new Error('The backup has unreadable records. No orders were imported.');if(!await confirmAction('Import order backup?',`Add ${data.savedOrders.length} saved orders and ${data.trashedOrders.length} trash items? Existing orders and your draft are kept.`,'Import backup'))return;
       const fingerprints=new Set(state.savedOrders.map(C.fingerprint)),ids=new Set([...state.savedOrders,...state.trashedOrders].map(order=>order.id));let count=0;
-      for(const order of data.savedOrders){if(fingerprints.has(C.fingerprint(order)))continue;if(ids.has(order.id))order.id=C.uid();ids.add(order.id);fingerprints.add(C.fingerprint(order));state.savedOrders.push(order);cloud?.enqueue({type:'save',record:order});count++;}
-      for(const order of data.trashedOrders){if(ids.has(order.id)||fingerprints.has(C.fingerprint(order)))continue;ids.add(order.id);state.trashedOrders.push(order);cloud?.enqueue({type:'save',record:order});cloud?.enqueue({type:'trash',id:order.id});}
+      for(const order of data.savedOrders){if(fingerprints.has(C.fingerprint(order)))continue;if(ids.has(order.id))order.id=C.uid();ids.add(order.id);fingerprints.add(C.fingerprint(order));state.savedOrders.push(order);queueChange('save',order);count++;}
+      for(const order of data.trashedOrders){if(ids.has(order.id)||fingerprints.has(C.fingerprint(order)))continue;ids.add(order.id);state.trashedOrders.push(order);queueChange('save',order);queueChange('trash',order);}
       const saved=persist();renderHistory();toast(saved?`Imported ${count} saved orders.`:'Imported into memory. Device storage is unavailable. Export a backup.');
     }catch(error){toast(error instanceof SyntaxError?'This file is not a valid JSON backup.':error.message);}finally{event.target.value='';}});
   $('trashBtn').addEventListener('click',()=>{renderTrash();$('trashDialog').showModal();});$('closeTrash').addEventListener('click',()=>$('trashDialog').close());
   $('trashList').addEventListener('click',async event=>{const btn=event.target.closest('button');if(!btn)return;const id=btn.dataset.restore||btn.dataset.purge,order=state.trashedOrders.find(item=>item.id===id);if(!order)return;
     if(btn.dataset.purge&&!await confirmAction('Permanently delete this order?','This cannot be undone. Export a backup first if you need a copy.','Delete permanently',true))return;
     if(btn.dataset.restore&&state.savedOrders.some(item=>C.fingerprint(item)===C.fingerprint(order))){toast('A matching order is already saved. This copy remains in trash.');return;}
-    state.trashedOrders=state.trashedOrders.filter(item=>item.id!==id);if(btn.dataset.restore){delete order.deletedAt;state.savedOrders=C.upsert(state.savedOrders,order).records;}persist();cloud?.enqueue({type:btn.dataset.restore?'restore':'purge',id});renderTrash();renderHistory();toast(btn.dataset.restore?'Order restored.':'Order permanently deleted.');
+    state.trashedOrders=state.trashedOrders.filter(item=>item.id!==id);if(btn.dataset.restore){delete order.deletedAt;state.savedOrders.unshift(order);}persist();queueChange(btn.dataset.restore?'restore':'purge',order);renderTrash();renderHistory();toast(btn.dataset.restore?'Order restored.':'Order permanently deleted.');
   });
   $('historySheetBtn').addEventListener('click',openHistorySheet);
   $('previewBackBtn').addEventListener('click',()=>{setView(state.returnTo);if(state.returnTo==='history')renderHistory();else sync();});
@@ -202,26 +208,130 @@ if(typeof document!=='undefined')(() => {
   window.addEventListener('storage',event=>{if(event.key!==activeStorageKey()||!event.newValue)return;try{const data=C.normalizePayload(JSON.parse(event.newValue));state.savedOrders=data.savedOrders;state.trashedOrders=data.trashedOrders;badges();if(state.view==='history')renderHistory();}catch(error){/* Keep active state when another tab writes invalid data. */}});
   if(window.visualViewport)window.visualViewport.addEventListener('resize',()=>{document.body.classList.toggle('keyboard-open',window.innerHeight-window.visualViewport.height>180);});
   function cloudError(error){$('cloudError').textContent=error.message||'The database connection could not be completed.';$('cloudError').hidden=false;}
-  function installCloud(){
-    cloud=new SupabaseOrders.Controller({core:C,storage:localStorage,createClient:SupabaseSDK.createClient,
-      onStatus:({message,kind,pending})=>{$('cloudStatus').textContent=message;$('cloudButtonLabel').textContent=kind==='error'?'Sync needs attention':pending?'Sync pending':kind==='synced'?'Cloud synced':cloud?.client?'Cloud account':'Connect database';$('cloudButton').dataset.state=kind;if(state.view==='preview'&&state.cloudCacheKey)$('previewSaveStatus').textContent=kind==='synced'?'Saved to Supabase ✓':pending?'Saved locally · sync pending':kind==='error'?'Saved locally · sync needs attention':'Saved on this device ✓';},
-      onUser:user=>{persist();state.cloudCacheKey=user?.cacheKey||null;state.savedOrders=[];state.trashedOrders=[];state.recoveryOriginal=null;state.rows=[C.newRow()];state.isoDate=C.today();state.autoDate=true;state.errors={};load();renderRows();$('cloudSignInForm').hidden=!!user;$('cloudAccount').hidden=!user;$('cloudAccountEmail').textContent=user?.email||'';$('historyStorageHint').textContent=user?'Signed-in orders sync with Supabase. Drafts stay on this device.':'Stored on this device. Export a backup to keep a safe copy.';if(state.view==='preview')setView('editor');if(state.view==='history')renderHistory();$('cloudConnect').disabled=!!user;},
-      onData:data=>{state.savedOrders=data.savedOrders;state.trashedOrders=data.trashedOrders;persist();purgeTrash();badges();if(state.view==='history')renderHistory();if($('trashDialog').open)renderTrash();},
-      onSaved:(oldId,newId)=>{for(const order of [...state.savedOrders,...state.trashedOrders])if(order.id===oldId)order.id=newId;persist();}
+  function showPreviewStatus() {
+    if (state.previewKind !== 'order') return;
+    const kind = $('cloudButton').dataset.state;
+    let message = state.storageOK ? 'Saved on this device ✓' : 'Export a backup';
+    if (cloud?.queueKey) {
+      if (kind === 'synced') message = 'Saved to Supabase ✓';
+      else if (kind === 'error') message = 'Sync failed · retry pending';
+      else message = 'Waiting for Supabase…';
+    }
+    if (state.preview?.id && !canSync(state.preview)) message = 'Device only · check order details';
+    $('previewSaveStatus').textContent = message;
+  }
+
+  function installCloud() {
+    const autoGuest = location.origin === SUPABASE_CONFIG.autoSyncOrigin;
+    let retryTimer;
+    let retryDelay = 5000;
+    function refreshCloud() {
+      clearTimeout(retryTimer);
+      $('cloudError').hidden = true;
+      void cloud.refresh().catch(cloudError);
+    }
+    function showAccount(user) {
+      const guest = autoGuest && !user;
+      $('guestInfo').hidden = !guest;
+      $('cloudAccount').hidden = !user && !guest;
+      $('cloudUpload').hidden = !user;
+      $('cloudSignOut').hidden = !user;
+      $('cloudAccountEmail').textContent = user?.email || '';
+      $('emailAccess').hidden = !!user;
+      $('emailAccess').open = !autoGuest && !user;
+      $('cloudConnectionDetails').hidden = autoGuest;
+      $('cloudConnect').disabled = !!user || autoGuest;
+      $('historyStorageHint').textContent = guest
+        ? 'Saved orders sync to Supabase for this browser. Export a backup before clearing browser data.'
+        : user ? 'Signed-in orders sync with Supabase. Drafts stay on this device.'
+               : 'Stored on this device. Export a backup to keep a safe copy.';
+    }
+    cloud = new SupabaseOrders.Controller({
+      core:C, storage:localStorage, createClient:SupabaseSDK.createClient,
+      onStatus({message, kind, pending}) {
+        const incomplete = [...state.savedOrders, ...state.trashedOrders].filter(order => !canSync(order)).length;
+        const needsReview = incomplete && (kind === 'synced' || kind === 'ready');
+        $('cloudStatus').textContent = needsReview
+          ? 'Some orders need corrections before upload. Check Saved orders and Trash.'
+          : message;
+        $('cloudButton').dataset.state = kind;
+        const labels = {ready:'Auto sync on', pending:'Syncing…', synced:'Cloud synced', error:'Sync failed'};
+        $('cloudButtonLabel').textContent = needsReview ? 'Review orders' : labels[kind] || (cloud.client ? 'Cloud account' : 'Connect database');
+        if (state.view === 'preview') showPreviewStatus();
+        if (kind === 'error' && cloud.queueKey) {
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(refreshCloud, retryDelay);
+          retryDelay = Math.min(120000, retryDelay * 2);
+        } else if ((kind === 'synced' || kind === 'ready') && !pending) {
+          clearTimeout(retryTimer);
+          retryDelay = 5000;
+          $('cloudError').hidden = true;
+        }
+      },
+      onUser(user) {
+        persist();
+        state.cloudCacheKey = user?.cacheKey || null;
+        state.savedOrders = [];
+        state.trashedOrders = [];
+        state.recoveryOriginal = null;
+        state.rows = [C.newRow()];
+        state.isoDate = C.today();
+        state.autoDate = true;
+        state.errors = {};
+        load();
+        renderRows();
+        showAccount(user);
+        if (state.view === 'preview') setView('editor');
+        if (state.view === 'history') renderHistory();
+      },
+      onData(data) {
+        state.savedOrders = data.savedOrders.concat(state.savedOrders.filter(order => !canSync(order)));
+        state.trashedOrders = data.trashedOrders.concat(state.trashedOrders.filter(order => !canSync(order)));
+        persist();
+        purgeTrash();
+        badges();
+        if (state.view === 'history') renderHistory();
+        if ($('trashDialog').open) renderTrash();
+      },
+      onSaved(oldId, newId) {
+        for (const order of [...state.savedOrders, ...state.trashedOrders]) {
+          if (order.id === oldId) order.id = newId;
+        }
+        persist();
+      }
     });
-    let config=SUPABASE_CONFIG;
-    try{const remembered=localStorage.getItem('karandighi.supabase.config');if(!config.url&&remembered)config=JSON.parse(remembered);}catch{/* The local editor still works without cloud settings. */}
-    $('cloudUrl').value=config.url||'';$('cloudKey').value=config.publishableKey||'';
-    if(config.url&&config.publishableKey){try{cloud.configure(config);$('cloudSignInBtn').disabled=false;}catch(error){cloudError(error);}}
+    showAccount(null);
+    let config = SUPABASE_CONFIG;
+    try {
+      const remembered = localStorage.getItem('karandighi.supabase.config');
+      if (!config.url && remembered) config = JSON.parse(remembered);
+      $('cloudUrl').value = config.url || '';
+      $('cloudKey').value = config.publishableKey || '';
+      if (config.url && config.publishableKey) {
+        cloud.configure(config, autoGuest ? payload : null);
+        $('cloudSignInBtn').disabled = false;
+      }
+    } catch (error) {
+      cloudError(error);
+      $('cloudButtonLabel').textContent = 'Sync failed';
+      $('cloudButton').dataset.state = 'error';
+    }
     $('cloudButton').addEventListener('click',()=>$('cloudDialog').showModal());$('closeCloud').addEventListener('click',()=>$('cloudDialog').close());
     $('cloudSettingsForm').addEventListener('submit',event=>{event.preventDefault();$('cloudError').hidden=true;try{cloud.configure({url:$('cloudUrl').value.trim(),publishableKey:$('cloudKey').value.trim()});$('cloudSignInBtn').disabled=false;$('cloudConnectionDetails').open=false;}catch(error){cloudError(error);}});
     $('cloudSignInForm').addEventListener('submit',async event=>{event.preventDefault();$('cloudError').hidden=true;$('cloudSignInBtn').disabled=true;try{await cloud.signIn($('cloudEmail').value.trim());}catch(error){cloudError(error);}finally{$('cloudSignInBtn').disabled=!cloud.client;}});
-    $('cloudRefresh').addEventListener('click',()=>{void cloud.refresh().catch(cloudError);});$('cloudSignOut').addEventListener('click',()=>{void cloud.signOut().catch(cloudError);});
+    $('cloudRefresh').addEventListener('click',refreshCloud);
+    $('cloudSignOut').addEventListener('click',()=>{void cloud.signOut().catch(cloudError);});
     $('cloudUpload').addEventListener('click',async()=>{try{const raw=localStorage.getItem(KEY);if(!raw){toast('There are no device-only orders to upload.');return;}const local=C.normalizePayload(JSON.parse(raw));if(local.skipped)throw new Error('Some device orders need recovery. Export a backup first.');const records=[...local.savedOrders,...local.trashedOrders];if(!records.length){toast('There are no device-only orders to upload.');return;}if(!await confirmAction('Upload this device’s orders?',`Copy ${records.length} orders, including SHG bank details, to your signed-in account in Order Copy Karandighi Milan Sangha?`,'Upload orders'))return;
-      const known=new Set([...state.savedOrders,...state.trashedOrders].map(C.fingerprint));for(const order of records){if(known.has(C.fingerprint(order)))continue;cloud.enqueue({type:'save',record:order});if(order.deletedAt)cloud.enqueue({type:'trash',id:order.id});known.add(C.fingerprint(order));}await cloud.flush();if(cloud.pending.length)toast('Upload queued. Use Sync now after reconnecting.');else await cloud.refresh();
+      const known=new Set([...state.savedOrders,...state.trashedOrders].map(C.fingerprint));for(const order of records){if(known.has(C.fingerprint(order))||!canSync(order))continue;cloud.enqueue({type:'save',record:order});if(order.deletedAt)cloud.enqueue({type:'trash',id:order.id});known.add(C.fingerprint(order));}await cloud.flush();if(cloud.pending.length)toast('Upload queued. Use Sync now after reconnecting.');else await cloud.refresh();
     }catch(error){cloudError(error);}});
-    window.addEventListener('online',()=>{void cloud.refresh().catch(()=>{});});
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&cloud.user)void cloud.refresh().catch(()=>{});});
+    window.addEventListener('online',refreshCloud);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshCloud();});
+    window.addEventListener('storage', event => {
+      if (event.key === cloud.queueKey && event.newValue) {
+        cloud.revision++;
+        if (event.newValue === '[]') refreshCloud();
+      }
+    });
   }
   load();renderRows();badges();installCloud();setInterval(()=>{purgeTrash();badges();if($('trashDialog').open)renderTrash();},60000);
 })();

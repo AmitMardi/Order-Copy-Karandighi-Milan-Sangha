@@ -42,62 +42,264 @@ const SupabaseOrders = (() => {
       if(response.error)throw response.error;return response.data;
     }
   }
+  // Older backups allow incomplete bank details. Keep those records local
+  // until corrected instead of blocking the entire queue on a SQL constraint.
+  function canSync(order, core) {
+    if (!order.id || order.id.length > 120 || !core.validDate(order.isoDate)) return false;
+    return order.rows.length >= 1 && order.rows.length <= 3 && order.rows.every(row => {
+      const clean = core.cleanRow(row);
+      return clean.shgName.length > 0 && clean.shgName.length <= 500 &&
+        clean.bankName.length > 0 && clean.bankName.length <= 500 &&
+        /^[A-Z]{4}0[A-Z0-9]{6}$/.test(clean.ifscCode) &&
+        /^\d{1,24}$/.test(clean.acNo) && core.parseAmount(clean.amount) !== null;
+    });
+  }
+
+  // Save trash first so an active order with identical details stays active.
+  function deviceOperations({savedOrders, trashedOrders}, core) {
+    const operations = [];
+    for (const record of trashedOrders) {
+      if (!canSync(record, core)) continue;
+      operations.push({type:'save', record}, {type:'trash', id:record.id});
+    }
+    for (const record of savedOrders) {
+      if (canSync(record, core)) operations.push({type:'save', record});
+    }
+    return operations;
+  }
+
   class Controller {
-    constructor({core,storage,createClient,onStatus,onUser,onData,onSaved}){
-      Object.assign(this,{core,storage,createClient,onStatus,onUser,onData,onSaved});this.client=null;this.user=null;this.pending=[];this.busy=false;this.epoch=0;this.config=null;
+    constructor({core, storage, createClient, onStatus, onUser, onData, onSaved}) {
+      Object.assign(this, {core, storage, createClient, onStatus, onUser, onData, onSaved});
+      this.client = null;
+      this.user = null;
+      this.pending = [];
+      this.epoch = 0;
+      this.revision = 0;
     }
-    status(message,kind='idle'){this.onStatus?.({message,kind,pending:this.pending.length});}
-    configure(value){
-      if(this.user)throw new Error('Sign out before changing the database connection.');
-      const config=validateConfig(value);this.config=config;
-      this.authSubscription?.unsubscribe();this.client?.auth.stopAutoRefresh();
-      this.client=this.createClient(config.url,config.publishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true},global:{fetch:(url,options)=>fetch(url,{...options,signal:options?.signal||AbortSignal.timeout(15000)})}});
-      this.storage.setItem('karandighi.supabase.config',JSON.stringify(config));
-      const {data}=this.client.auth.onAuthStateChange((event,session)=>{setTimeout(()=>this.useSession(session).catch(error=>this.status(error.message,'error')),0);});this.authSubscription=data.subscription;
-      this.status('Sign in to sync your orders');
+
+    status(message, kind = 'idle') {
+      this.onStatus?.({message, kind, pending:this.pending.length});
     }
-    async useSession(session){
-      const user=session?.user||null;if(user?.id===this.user?.id)return;
-      this.epoch++;this.user=user;this.pending=[];this.service=null;
-      if(!user){this.onUser?.(null);this.status('Device only · sign in to sync');return;}
-      this.cacheKey='karandighi.cloud.'+new URL(this.config.url).hostname+'.'+user.id;
-      this.queueKey=this.cacheKey+'.pending';
-      try{const pending=JSON.parse(this.storage.getItem(this.queueKey)||'[]');if(Array.isArray(pending))this.pending=pending;}catch{this.status('The pending sync queue could not be read. Export a backup before continuing.','error');return;}
-      this.service=new Service(this.client,this.core,user.id);this.onUser?.({id:user.id,email:user.email,cacheKey:this.cacheKey});
+
+    configure(value, deviceOrders = null) {
+      if (this.user) throw new Error('Sign out before changing the database connection.');
+      const config = validateConfig(value);
+      this.config = config;
+      this.deviceOrders = deviceOrders;
+      this.host = new URL(config.url).hostname;
+      this.authSubscription?.unsubscribe();
+      this.client?.auth.stopAutoRefresh();
+      this.global = {
+        fetch: (url, options) => fetch(url, {
+          ...options, signal: options?.signal || globalThis.AbortSignal?.timeout?.(15000)
+        })
+      };
+      this.client = this.createClient(config.url, config.publishableKey, {
+        auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true},
+        global:this.global
+      });
+      this.storage.setItem('karandighi.supabase.config', JSON.stringify(config));
+      // Prepare the device queue synchronously so a save during auth startup is durable.
+      if (deviceOrders) this.prepareDevice();
+      this.status(deviceOrders ? 'Checking Supabase…' : 'Sign in to sync your orders', deviceOrders ? 'pending' : 'idle');
+      const client = this.client;
+      const {data} = client.auth.onAuthStateChange((event, session) => {
+        setTimeout(() => {
+          if (client !== this.client) return;
+          this.useSession(session, event).catch(error => this.status(error.message, 'error'));
+        }, 0);
+      });
+      this.authSubscription = data.subscription;
+    }
+
+    prepareDevice() {
+      this.guestKey = 'karandighi.guest.' + this.host;
+      this.queueKey = this.guestKey + '.pending';
+      // An empty persisted queue is also the migration marker. Write the whole
+      // first batch before requesting a session or accepting a cloud snapshot.
+      if (this.storage.getItem(this.queueKey) === null) {
+        this.pending = deviceOperations(this.deviceOrders(), this.core).map(op => ({...op, queueId:this.core.uid()}));
+        this.storeQueue();
+      } else {
+        this.readQueue();
+      }
+    }
+
+    readQueue() {
+      if (this.memoryOnly) return;
+      const pending = JSON.parse(this.storage.getItem(this.queueKey) || '[]');
+      if (!Array.isArray(pending)) throw new Error('Cannot read the sync queue. Export a backup first.');
+      this.pending = pending;
+    }
+
+    storeQueue() {
+      try {
+        this.storage.setItem(this.queueKey, JSON.stringify(this.pending));
+        this.memoryOnly = false;
+      } catch {
+        this.memoryOnly = true;
+        this.status('Keep this page open until upload finishes. Device storage is full.', 'error');
+      }
+    }
+
+    async useSession(session, event) {
+      const user = session?.user || null;
+      if (user?.id === this.user?.id) {
+        if (!user && this.deviceOrders && event === 'INITIAL_SESSION') await this.refresh();
+        return;
+      }
+      this.epoch++;
+      this.running = null;
+      this.memoryOnly = false;
+      this.service = null;
+      this.user = user;
+      this.pending = [];
+      this.queueKey = null;
+      if (user) {
+        const cacheKey = 'karandighi.cloud.' + this.host + '.' + user.id;
+        this.queueKey = cacheKey + '.pending';
+        this.readQueue();
+        this.service = new Service(this.client, this.core, user.id);
+        this.onUser?.({id:user.id, email:user.email, cacheKey});
+      } else {
+        this.onUser?.(null);
+        if (!this.deviceOrders) {
+          this.status('Device only · sign in to sync');
+          return;
+        }
+        this.prepareDevice();
+      }
       await this.refresh();
     }
-    async signIn(email){if(!this.client)throw new Error('Connect the project first.');const options={shouldCreateUser:false};if(location.protocol==='http:'||location.protocol==='https:')options.emailRedirectTo=location.origin+location.pathname;
-      const {error}=await this.client.auth.signInWithOtp({email,options});if(error)throw error;this.status('Check your email for the sign-in link.');}
-    async signOut(){const {error}=await this.client.auth.signOut({scope:'local'});if(error)throw error;}
-    enqueue(operation){
-      if(!this.user||!this.service)return false;
-      this.pending.push({...structuredClone(operation),queueId:this.core.uid()});
-      try{this.storage.setItem(this.queueKey,JSON.stringify(this.pending));}catch{this.status('Cloud changes are in memory. Export a backup before closing this page.','error');}
-      this.status(`${this.pending.length} changes waiting to sync`,'pending');void this.flush().catch(()=>{});return true;
+
+    async getGuestService() {
+      // Keep the browser's private session separate from email links and sign-out.
+      // A sign-in URL must never choose the recipient of an automatic device upload.
+      this.guestClient ??= this.createClient(this.config.url, this.config.publishableKey, {
+        auth:{storageKey:this.guestKey + '.auth', detectSessionInUrl:false, persistSession:true, autoRefreshToken:true},
+        global:this.global
+      });
+      const auth = this.guestClient.auth;
+      const current = await auth.getSession();
+      if (current.error) throw current.error;
+      let session = current.data.session;
+      const ownerKey = this.guestKey + '.owner';
+      const owner = this.storage.getItem(ownerKey);
+      if (!session) {
+        if (owner) throw new Error('Guest session expired. Export a backup before resetting browser data.');
+        if (!this.pending.length) return null;
+        this.status('Connecting this browser to Supabase…', 'pending');
+        const result = await auth.signInAnonymously();
+        if (result.error) throw result.error;
+        session = result.data.session;
+      }
+      if (!session?.user?.is_anonymous || (owner && owner !== session.user.id)) {
+        throw new Error('The private browser account could not be verified. Export a backup.');
+      }
+      if (!owner) this.storage.setItem(ownerKey, session.user.id);
+      return new Service(this.guestClient, this.core, session.user.id);
     }
-    async flush(){
-      if(this.running)return this.running;
-      const running=this.flushOperations();this.running=running;
-      try{return await running;}finally{if(this.running===running)this.running=null;}
+
+    async signIn(email) {
+      if (!this.client) throw new Error('Connect the project first.');
+      const options = {shouldCreateUser:false};
+      if (location.protocol === 'http:' || location.protocol === 'https:') {
+        options.emailRedirectTo = location.origin + location.pathname;
+      }
+      const {error} = await this.client.auth.signInWithOtp({email, options});
+      if (error) throw error;
+      this.status('Check your email for the sign-in link.');
     }
-    async flushOperations(){
-      if(!this.service||this.busy)return;this.busy=true;const epoch=this.epoch;
-      try{while(this.pending.length&&epoch===this.epoch){const operation=this.pending[0],id=await this.service.run(operation);if(epoch!==this.epoch)return;
-        if(operation.type==='save'&&id&&id!==operation.record.id){const oldId=operation.record.id;this.pending.forEach(op=>{if(op.id===oldId)op.id=id;if(op.record?.id===oldId)op.record.id=id;});this.onSaved?.(oldId,id);}
-        this.pending.shift();this.storage.setItem(this.queueKey,JSON.stringify(this.pending));
-      }if(epoch===this.epoch)this.status('Orders synced to Supabase ✓','synced');}
-      catch(error){this.status((error.message||'Cloud sync failed.')+' Your local copy is kept.','error');throw error;}
-      finally{this.busy=false;}
+
+    async signOut() {
+      const {error} = await this.client.auth.signOut({scope:'local'});
+      if (error) throw error;
     }
-    async refresh(){
-      if(!this.service)return;
-      if(this.busy)return;
-      const epoch=this.epoch;await this.flush();if(this.pending.length||epoch!==this.epoch)return;
-      this.status('Refreshing cloud orders…','pending');
-      try{const data=await this.service.load();if(epoch!==this.epoch)return;this.onData?.(data);this.status('Orders synced to Supabase ✓','synced');}
-      catch(error){this.status((error.message||'Could not load cloud orders.')+' Your local copy is kept.','error');throw error;}
+
+    enqueue(operation) {
+      if (!this.queueKey) return false;
+      this.revision++;
+      this.readQueue();
+      this.pending.push({...structuredClone(operation), queueId:this.core.uid()});
+      this.storeQueue();
+      this.status('Uploading to Supabase…', 'pending');
+      void this.flush().catch(() => {});
+      return true;
+    }
+
+    async flush() {
+      if (!this.queueKey) return;
+      if (this.running) return this.running;
+      const epoch = this.epoch;
+      const run = () => this.flushOperations(epoch);
+      // Tabs at the same origin share one guest login and a single ordered writer.
+      const running = globalThis.navigator?.locks
+        ? navigator.locks.request(this.queueKey, run)
+        : run();
+      this.running = running;
+      try {
+        await running;
+      } catch (error) {
+        if (epoch === this.epoch) this.status((error.message || 'Upload failed.') + ' Retrying automatically.', 'error');
+        throw error;
+      } finally {
+        if (this.running === running) this.running = null;
+      }
+      if (epoch === this.epoch && this.pending.length) await this.flush();
+    }
+
+    async flushOperations(epoch) {
+      if (epoch !== this.epoch) return;
+      this.readQueue();
+      if (!this.user && this.deviceOrders) {
+        const service = await this.getGuestService();
+        if (epoch !== this.epoch) return;
+        this.service = service;
+        if (!service) {
+          this.status('Preview an order to save it to Supabase.', 'ready');
+          return;
+        }
+      }
+      if (!this.service) throw new Error('Waiting for sign-in.');
+      while (this.pending.length) {
+        const operation = this.pending[0];
+        const id = await this.service.run(operation);
+        if (epoch !== this.epoch) return;
+        // Other tabs can append operations during a request.
+        this.readQueue();
+        if (operation.type === 'save' && id && id !== operation.record.id) {
+          const oldId = operation.record.id;
+          for (const op of this.pending) {
+            if (op.id === oldId) op.id = id;
+            if (op.record?.id === oldId) op.record.id = id;
+          }
+          this.onSaved?.(oldId, id);
+        }
+        this.pending = this.pending.filter(op => op.queueId !== operation.queueId);
+        this.storeQueue();
+      }
+      this.status('Orders synced to Supabase ✓', 'synced');
+    }
+
+    async refresh() {
+      if (!this.queueKey) return;
+      const epoch = this.epoch;
+      const revision = ++this.revision;
+      await this.flush();
+      if (!this.service || this.pending.length || epoch !== this.epoch || revision !== this.revision) return;
+      this.status('Checking cloud orders…', 'pending');
+      try {
+        const data = await this.service.load();
+        if (epoch !== this.epoch || revision !== this.revision || this.pending.length) return;
+        this.onData?.(data);
+        if (!this.pending.length) this.status('Orders synced to Supabase ✓', 'synced');
+      } catch (error) {
+        if (epoch === this.epoch && revision === this.revision) this.status(error.message || 'Could not load cloud orders.', 'error');
+        throw error;
+      }
     }
   }
-  return {validateConfig,encodeOrder,decodeOrder,Service,Controller};
+  return {validateConfig,encodeOrder,decodeOrder,canSync,Service,Controller};
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=SupabaseOrders;

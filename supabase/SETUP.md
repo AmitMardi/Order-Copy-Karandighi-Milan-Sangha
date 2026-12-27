@@ -13,24 +13,25 @@ The cloud database remains Supabase's managed `postgres` database; the requested
 
 Supabase Authentication supplies `auth.users`. No separate password table is created. Drafts stay on the device and are not sent after every keystroke.
 
-Every app table has RLS enabled and policies restricting access to `auth.uid() = owner_id`. Anonymous access is revoked. RPC functions use `SECURITY INVOKER` and save the order header and SHG rows in one transaction. Never put a service-role key or a database password in the app.
+Every app table has RLS enabled and policies restricting access to `auth.uid() = owner_id`. Guests sign in through Supabase Auth and receive their own authenticated user ID. The unauthenticated `anon` role has no access. RPC functions use `SECURITY INVOKER` and save the order header and SHG rows in one transaction. Never put a service-role key or a database password in the app.
 
-## First sign-in
+## Production access
 
-1. In **Authentication → Users**, invite the email address that will own the orders. Supabase dashboard accounts and app sign-ins are separate. The app sends sign-in links to existing app users.
-2. Start the preview on this computer. Open the invitation here, or use **Cloud account → Email a sign-in link** once the account exists. The project's Site URL and allowed redirect both point to `http://127.0.0.1:4173/`.
-3. For phone access, serve `index.html` at an HTTPS address the phone can open. Set that address as the Auth Site URL and add the exact app URL to the allowed redirects. Use the same app account on both devices to access its orders.
-4. To copy existing records into the cloud, select **Upload this device's orders** and confirm the destination. The device keeps its local originals.
+The project has **Allow anonymous sign-ins** enabled under **Authentication → Sign In / Providers**. Its Site URL and production redirect are `https://order-copy-karandighi-milan-sangha.vercel.app/`. The local redirect `http://127.0.0.1:4173/` is also allowed.
+
+The configured production origin starts a private guest session when the browser first has orders to upload. The first batch includes valid existing orders and unexpired trash. Incomplete records stay on the device for correction. Clearing browser data can remove access to the guest account. Export a backup first.
+
+For shared access across your devices, use an invited email account. Open the sync indicator and select **Sign in with an invited email**. After signing in, **Upload this device’s orders** copies selected browser data into that separate account after confirmation.
 
 ## Hosted verification
 
 The database reports row-level security enabled on both tables. The authenticated role can read them under the owner policies and execute the three order functions with caller privileges. Requests using only the app's publishable key returned a table-permission denial for both tables. The Supabase Security Advisor reported zero errors and zero warnings.
 
-At verification, the project had zero app users. An end-to-end signed-in save and cross-device sync still require the first app account. Keep `schema.sql` as the initial schema for a fresh database. Future changes to this project should use incremental migrations.
+A live guest session successfully saved a synthetic order, loaded its rows after session restoration, updated the amount and moved the order to trash and back. The test order was removed. Keep `schema.sql` as the initial schema for a fresh database. Future changes to this project should use incremental migrations.
 
 ## Synchronization
 
-Signed-in saves, trash moves, restores, and purges enter a persistent account-specific queue. It retries when the device reconnects, returns to the app, or uses **Sync now**. Cloud status distinguishes a successful sync from a local save. Device-only data and different cloud accounts use separate caches. Signing out leaves the account's unsynced queue stored for its next sign-in.
+Saves, trash moves, restores, and purges enter a persistent queue for the active account. Failed uploads retry automatically while the page is open, on reconnect, when returning to the app, or via **Sync now**. Guest orders use the browser's original device cache. Invited accounts use separate caches and queues.
 
 Purging removes the bank-detail rows but retains a minimal header tombstone so an offline device cannot recreate the same purged order ID. Trash expiry cleanup runs when the app is active; unattended server cleanup would require a scheduled database job.
 
