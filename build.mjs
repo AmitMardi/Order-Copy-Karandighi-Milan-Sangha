@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { build } from 'esbuild';
 
 // Bundle the maintained sources into one portable, offline HTML file.
@@ -12,4 +12,6 @@ const output = template
   .replace('// PDF_ENGINE', readFileSync('src/pdf.js', 'utf8'))
   .replace('// APP_SCRIPT', readFileSync('src/app.js', 'utf8'));
 writeFileSync('index.html', output);
-console.log('Built index.html — all styles and scripts included.');
+mkdirSync('public', { recursive: true });
+writeFileSync('public/index.html', output);
+console.log('Built index.html and public/index.html');
