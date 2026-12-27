@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#125b50">
+  <meta name="description" content="Prepare, print, and save CIF orders for Karandighi Milan Sangha.">
+  <title>CIF Orders · Karandighi Milan Sangha</title>
+  <style>/* APP_STYLES */</style>
+</head>
+<body>
+  <svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="i-document" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14 M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5 M11 6l-6 6 6 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12 m-5-5 5 5 5-5 M4 16v4h16v-4"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V3h12v6 M6 17H3V9h18v8h-3 M6 14h12v7H6z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12 M18 6 6 18"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 21v-4a6 6 0 0 1 12 0v4 M16 5a3 3 0 0 1 0 6 M21 21v-4a6 6 0 0 0-4-5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z m-4 9 3 3 5-6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m16 3 5 5-13 13H3v-5z M13 6l5 5"/></symbol>
+  </defs></svg>
+
+  <div id="appShell">
+    <header class="app-header no-print">
+      <div class="header-inner">
+        <a class="brand" href="#new" aria-label="CIF Orders home"><span class="brand-icon"><svg class="icon"><use href="#i-document"/></svg></span><span><strong>Karandighi Milan Sangha</strong><small>Community Investment Fund</small></span></a>
+        <button id="cloudButton" class="cloud-indicator" type="button" aria-label="Database connection and cloud sync"><span class="status-dot"></span><span id="cloudButtonLabel">Connect database</span></button>
+      </div>
+    </header>
+
+    <main class="workspace no-print">
+      <nav id="mainNav" class="main-nav" aria-label="Order workspace"><button id="newTab" class="nav-tab active" type="button"><svg class="icon"><use href="#i-plus"/></svg>New order</button><button id="historyTab" class="nav-tab" type="button"><svg class="icon"><use href="#i-clock"/></svg>Saved orders <span id="savedCount" class="count">0</span></button><span id="draftStatus" class="draft-status" role="status">Draft saves on this device</span></nav>
+      <div id="storageWarning" class="notice error" role="alert" hidden></div>
+
+      <section id="editorView" aria-labelledby="editorTitle">
+        <div class="page-intro"><div><span class="eyebrow">CIF ORDER COPY</span><h1 id="editorTitle">Prepare an order.</h1><p>Enter the SHG details. We’ll take care of the document.</p></div><button id="sampleBtn" class="text-button" type="button">Try sample data <span aria-hidden="true">↗</span></button></div>
+        <form id="orderForm" novalidate>
+          <div class="editor-layout"><div class="editor-fields">
+            <section class="panel details-panel" aria-labelledby="detailsHeading">
+              <div class="section-heading"><span class="step">01</span><div><h2 id="detailsHeading">Order details</h2><p>The memo year follows your order date.</p></div><button id="resetBtn" class="text-button quiet" type="button">Reset</button></div>
+              <div class="date-grid"><div><div class="field-label"><label for="orderDate">Order date <span aria-hidden="true">*</span></label><button id="todayBtn" class="small-link" type="button">Use today</button></div><input id="orderDate" type="date" required aria-describedby="dateHint dateError"><p id="dateHint" class="field-hint"></p><p id="dateError" class="field-error" hidden></p></div><div class="memo-card"><span class="mini-label">MEMO NUMBER</span><strong id="memoPreview"></strong><span>Karandighi – I Gram Panchayat</span></div></div>
+            </section>
+            <section class="shg-section" aria-labelledby="shgHeading"><div class="section-heading shg-heading"><span class="step">02</span><div><h2 id="shgHeading">Self Help Groups</h2><p>Add up to 3 SHGs to this order.</p></div><span id="rowCount" class="subtle-pill">1 of 3</span></div><div id="rowsContainer" class="rows-stack"></div><button id="addRowBtn" class="add-row" type="button"><svg class="icon"><use href="#i-plus"/></svg>Add another SHG <span id="remainingRows">2 remaining</span></button></section>
+          </div>
+          <aside class="summary-panel panel" aria-label="Order summary"><div class="summary-top"><span class="mini-label">YOUR ORDER AT A GLANCE</span><span class="paper-mark"><svg class="icon"><use href="#i-document"/></svg></span></div><h2>Ready when you are.</h2><p class="summary-description">One clear order copy, ready to print or share.</p><div class="summary-rule"></div><dl class="summary-stats"><div><dt>Order date</dt><dd id="summaryDate">—</dd></div><div><dt>SHGs added</dt><dd id="summaryRows">0 groups</dd></div><div class="summary-total"><dt>Total CIF amount</dt><dd id="summaryAmount">₹0</dd></div></dl><div id="summaryGroups" class="summary-groups"></div><div class="document-note"><svg class="icon"><use href="#i-shield"/></svg><p>A4 document with the original headings, loan clauses, and signature block.</p></div><button class="button primary desktop-preview" type="submit">Preview order <svg class="icon"><use href="#i-arrow"/></svg></button><p class="local-note">Your draft stays on this device.</p></aside></div>
+          <div class="editor-bottom"><svg class="icon"><use href="#i-shield"/></svg><span>Works offline · No account needed</span></div>
+          <div class="mobile-action-bar"><div><span id="mobileGroupCount">0 SHGs ready</span><strong id="mobileTotal">₹0</strong></div><button class="button primary" type="submit">Preview order <svg class="icon"><use href="#i-arrow"/></svg></button></div>
+        </form>
+      </section>
+
+      <section id="historyView" aria-labelledby="historyTitle" hidden><div class="page-intro"><div><span class="eyebrow">YOUR DOCUMENTS</span><h1 id="historyTitle">Saved orders.</h1><p id="historyStorageHint">Stored on this device. Export a backup to keep a safe copy.</p></div><button id="backupBtn" class="button secondary" type="button"><svg class="icon"><use href="#i-download"/></svg>Export backup</button></div><div class="history-tools"><input id="historySearch" type="search" placeholder="Search by SHG name or date…" aria-label="Search saved orders"><button id="historySheetBtn" class="button secondary" type="button">History sheet</button><button id="trashBtn" class="button secondary" type="button" aria-label="Open trash"><svg class="icon"><use href="#i-trash"/></svg><span id="trashCount">0</span></button><label class="button text-button import-label" for="importBackup">Import backup<input id="importBackup" type="file" accept="application/json,.json" hidden></label></div><div id="historyList" class="history-list"></div></section>
+    </main>
+  </div>
+
+  <section id="previewView" class="preview-view" aria-labelledby="previewTitle" hidden>
+    <header class="preview-header no-print"><div class="preview-top"><button id="previewBackBtn" class="button secondary" type="button"><svg class="icon"><use href="#i-back"/></svg><span id="previewBackLabel">Edit order</span></button><div class="preview-heading"><h1 id="previewTitle">Order preview</h1><p id="previewMeta"></p></div><div class="preview-actions"><button id="printBtn" class="button secondary" type="button"><svg class="icon"><use href="#i-print"/></svg>Print</button><button id="pdfBtn" class="button primary" type="button"><svg class="icon"><use href="#i-download"/></svg>Download PDF</button></div></div><div class="preview-controls"><div id="previewSegments" class="segmented" aria-label="Preview display"><button id="detailsModeBtn" class="selected" type="button" aria-pressed="true">Details</button><button id="pageModeBtn" type="button" aria-pressed="false">A4 pages</button></div><p id="previewSaveStatus" role="status"></p><div id="zoomControls" class="zoom-controls"><button id="zoomOut" type="button" aria-label="Zoom out">−</button><button id="zoomFit" type="button">Fit</button><button id="zoomIn" type="button" aria-label="Zoom in">+</button></div></div></header>
+    <div id="readablePreview" class="readable-preview no-print"></div><div id="pageViewport" class="page-viewport"><div id="documentPages" class="document-pages"></div></div>
+  </section>
+
+  <dialog id="confirmDialog" class="app-dialog"><form method="dialog"><div class="dialog-symbol"><svg class="icon"><use href="#i-document"/></svg></div><h2 id="confirmTitle"></h2><p id="confirmMessage"></p><div class="dialog-actions"><button class="button secondary" value="cancel">Cancel</button><button id="confirmAccept" class="button primary" value="confirm">Continue</button></div></form></dialog>
+  <dialog id="trashDialog" class="app-dialog trash-dialog"><div class="dialog-header"><div><h2>Trash</h2><p>Orders stay here for 30 days.</p></div><button id="closeTrash" class="icon-button" type="button" aria-label="Close trash"><svg class="icon"><use href="#i-close"/></svg></button></div><div id="trashList"></div></dialog>
+  <dialog id="cloudDialog" class="app-dialog cloud-dialog">
+    <div class="dialog-header"><div><span class="eyebrow">CLOUD DATABASE</span><h2>Keep your orders in sync.</h2></div><button id="closeCloud" class="icon-button" type="button" aria-label="Close database connection"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <p class="cloud-project-name">Order Copy Karandighi Milan Sangha</p>
+    <p id="cloudStatus" class="cloud-message" role="status" aria-live="polite">Project connection is awaiting setup. Your orders still save on this device.</p>
+    <div id="cloudError" class="field-error" role="alert" hidden></div>
+    <form id="cloudSignInForm" class="cloud-form"><p>Use the same email on your PC and phone to access your orders. Your app account must first be invited by the project owner.</p><label for="cloudEmail">Email address</label><input id="cloudEmail" type="email" autocomplete="email" inputmode="email" required placeholder="you@example.com"><button id="cloudSignInBtn" class="button primary" type="submit" disabled>Email a sign-in link</button></form>
+    <div id="cloudAccount" hidden><p id="cloudAccountEmail"></p><div class="cloud-actions"><button id="cloudRefresh" class="button primary" type="button">Sync now</button><button id="cloudUpload" class="button secondary" type="button">Upload this device’s orders</button><button id="cloudSignOut" class="text-button" type="button">Sign out on this device</button></div></div>
+    <details id="cloudConnectionDetails"><summary>Project connection settings</summary><form id="cloudSettingsForm" class="cloud-form"><label for="cloudUrl">Project URL</label><input id="cloudUrl" type="url" autocomplete="off" placeholder="https://your-project.supabase.co" required><label for="cloudKey">Publishable key</label><input id="cloudKey" type="text" autocomplete="off" spellcheck="false" placeholder="sb_publishable_…" required><p class="field-hint">Use the public client key from the project. Database passwords and secret/service-role keys do not belong here.</p><button id="cloudConnect" class="button secondary" type="submit">Save connection</button></form></details>
+  </dialog>
+  <div id="toast" class="toast no-print" role="status" aria-live="polite" hidden><svg class="icon"><use href="#i-check"/></svg><span id="toastMessage"></span><button id="closeToast" class="icon-button" type="button" aria-label="Dismiss notification"><svg class="icon"><use href="#i-close"/></svg></button></div>
+  <script>// SUPABASE_SDK</script>
+  <script>// CLOUD_CONFIG</script>
+  <script>// CLOUD_SCRIPT</script>
+  <script>// PDF_ENGINE</script>
+  <script>// APP_SCRIPT</script>
+</body>
+</html>

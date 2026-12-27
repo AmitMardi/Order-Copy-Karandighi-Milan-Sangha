@@ -1,0 +1,17 @@
+{
+  "name": "karandighi-cif-orders",
+  "version": "3.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.cjs",
+    "start": "python3 -m http.server 4173 --bind 127.0.0.1"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.121.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14",
+    "esbuild": "0.28.2"
+  }
+}
